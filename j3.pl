@@ -35,6 +35,7 @@ my ($K_re, $K_im) = (-0.835, -0.2321);
 my $output_file = '';
 my $show_progress = 0;
 my $preset_name = '';
+my $fractal_type = 'julia';  # julia, mandelbrot, burningship, tricorn
 
 # Default palette (ASCII characters from light to dark)
 my @INTENSITIES = split //, q/ '`^",:;Il!i><~+_-?][}{1)(|\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$/;
@@ -149,6 +150,15 @@ GetOptions(
         list_presets();
         exit 0;
     },
+    'fractal-type=s' => sub {
+        my ($opt, $val) = @_;
+        my %valid_types = map { $_ => 1 } qw(julia mandelbrot burningship tricorn);
+        if (exists $valid_types{$val}) {
+            $fractal_type = $val;
+        } else {
+            die "Unknown fractal type: $val\nAvailable types: " . join(', ', sort keys %valid_types) . "\n";
+        }
+    },
     'palette=s' => sub {
         my ($opt, $val) = @_;
         if (exists $PALETTES{$val}) {
@@ -165,8 +175,11 @@ GetOptions(
     },
 ) or die "Error in command line arguments\n";
 
-# Apply preset if specified
+# Apply preset if specified (only for Julia sets)
 if ($preset_name) {
+    if ($fractal_type ne 'julia') {
+        die "Presets are only available for Julia sets. Use --fractal-type julia first.\n";
+    }
     if (exists $JULIA_PRESETS{$preset_name}) {
         $K_re = $JULIA_PRESETS{$preset_name}->{k_re};
         $K_im = $JULIA_PRESETS{$preset_name}->{k_im};
@@ -175,6 +188,18 @@ if ($preset_name) {
         print STDERR "  " . $JULIA_PRESETS{$preset_name}->{description} . "\n";
     } else {
         die "Unknown preset: '$preset_name'\nUse --list-presets to see available presets.\n";
+    }
+}
+
+# Adjust default ranges for Mandelbrot if using default values
+if ($fractal_type eq 'mandelbrot') {
+    # Better default range for Mandelbrot set (only if user didn't specify custom ranges)
+    # Check if we're using the original default values
+    if ($RE_MIN == -2.2 && $RE_MAX == 2.2) {
+        ($RE_MIN, $RE_MAX) = (-2.5, 1.0);
+    }
+    if ($IM_MIN == -1.0 && $IM_MAX == 1.0) {
+        # Already correct for Mandelbrot
     }
 }
 
@@ -196,16 +221,26 @@ if ($output_file) {
 }
 
 # Main rendering loop
-# Julia set: Z0 = C, Zn+1 = Zn^2 + K
 # For each point C in the complex plane, iterate until escape or max iterations
 my $C_im = $IM_MIN;
+
+print STDERR "Rendering $fractal_type fractal...\n" if $show_progress;
 
 for (my $yy = 0; $yy < $SIZEY; $yy++) {
     my $C_re = $RE_MIN;
 
     for (my $xx = 0; $xx < $SIZEX; $xx++) {
-        # Calculate iterations for this point
-        my $iterations = calculate_julia_iterations($C_re, $C_im, $K_re, $K_im, $ITERATIONS);
+        # Calculate iterations for this point based on fractal type
+        my $iterations;
+        if ($fractal_type eq 'julia') {
+            $iterations = calculate_julia_iterations($C_re, $C_im, $K_re, $K_im, $ITERATIONS);
+        } elsif ($fractal_type eq 'mandelbrot') {
+            $iterations = calculate_mandelbrot_iterations($C_re, $C_im, $ITERATIONS);
+        } elsif ($fractal_type eq 'burningship') {
+            $iterations = calculate_burningship_iterations($C_re, $C_im, $ITERATIONS);
+        } elsif ($fractal_type eq 'tricorn') {
+            $iterations = calculate_tricorn_iterations($C_re, $C_im, $ITERATIONS);
+        }
         
         # Draw pixel based on iteration count
         print dot($iterations);
@@ -263,6 +298,86 @@ sub calculate_julia_iterations {
     return $i;
 }
 
+# Calculate Mandelbrot set iterations for a given point C
+# Formula: Z0 = 0, Zn+1 = Zn^2 + C
+# Returns the number of iterations before escape (or max iterations if no escape)
+sub calculate_mandelbrot_iterations {
+    my ($C_re, $C_im, $max_iterations) = @_;
+    
+    my ($Z_re, $Z_im) = (0.0, 0.0);
+    my $i;
+    
+    for ($i = 1; $i < $max_iterations; $i++) {
+        # Calculate |Z|^2 = Z_re^2 + Z_im^2
+        my ($Z_re2, $Z_im2) = ($Z_re * $Z_re, $Z_im * $Z_im);
+        
+        # Check escape condition: |Z|^2 >= ESCAPE_RADIUS_SQUARED
+        last unless ($Z_re2 + $Z_im2 < $ESCAPE_RADIUS_SQUARED);
+        
+        # Calculate next iteration: (a+bi)^2 = a^2 + 2abi - b^2
+        # Zn+1 = Zn^2 + C
+        $Z_im = 2 * $Z_re * $Z_im + $C_im;
+        $Z_re = $Z_re2 - $Z_im2 + $C_re;
+    }
+    
+    return $i;
+}
+
+# Calculate Burning Ship fractal iterations for a given point C
+# Formula: Z0 = 0, Zn+1 = (|Re(Zn)| + i|Im(Zn)|)^2 + C
+# Returns the number of iterations before escape (or max iterations if no escape)
+sub calculate_burningship_iterations {
+    my ($C_re, $C_im, $max_iterations) = @_;
+    
+    my ($Z_re, $Z_im) = (0.0, 0.0);
+    my $i;
+    
+    for ($i = 1; $i < $max_iterations; $i++) {
+        # Take absolute values before squaring
+        my $Z_re_abs = abs($Z_re);
+        my $Z_im_abs = abs($Z_im);
+        
+        # Calculate |Z|^2 = Z_re^2 + Z_im^2
+        my ($Z_re2, $Z_im2) = ($Z_re_abs * $Z_re_abs, $Z_im_abs * $Z_im_abs);
+        
+        # Check escape condition: |Z|^2 >= ESCAPE_RADIUS_SQUARED
+        last unless ($Z_re2 + $Z_im2 < $ESCAPE_RADIUS_SQUARED);
+        
+        # Calculate next iteration: (|a| + i|b|)^2 = a^2 + 2i|a||b| - b^2
+        # Zn+1 = (|Re(Zn)| + i|Im(Zn)|)^2 + C
+        $Z_im = 2 * $Z_re_abs * $Z_im_abs + $C_im;
+        $Z_re = $Z_re2 - $Z_im2 + $C_re;
+    }
+    
+    return $i;
+}
+
+# Calculate Tricorn (Mandelbar) fractal iterations for a given point C
+# Formula: Z0 = 0, Zn+1 = (conj(Zn))^2 + C = (Re(Zn) - i*Im(Zn))^2 + C
+# Returns the number of iterations before escape (or max iterations if no escape)
+sub calculate_tricorn_iterations {
+    my ($C_re, $C_im, $max_iterations) = @_;
+    
+    my ($Z_re, $Z_im) = (0.0, 0.0);
+    my $i;
+    
+    for ($i = 1; $i < $max_iterations; $i++) {
+        # Calculate |Z|^2 = Z_re^2 + Z_im^2
+        my ($Z_re2, $Z_im2) = ($Z_re * $Z_re, $Z_im * $Z_im);
+        
+        # Check escape condition: |Z|^2 >= ESCAPE_RADIUS_SQUARED
+        last unless ($Z_re2 + $Z_im2 < $ESCAPE_RADIUS_SQUARED);
+        
+        # Calculate next iteration: conjugate squared
+        # (a - bi)^2 = a^2 - 2abi - b^2 = a^2 - b^2 - 2abi
+        # Zn+1 = (conj(Zn))^2 + C
+        $Z_im = -2 * $Z_re * $Z_im + $C_im;  # Negative sign for conjugate
+        $Z_re = $Z_re2 - $Z_im2 + $C_re;
+    }
+    
+    return $i;
+}
+
 # Convert iteration count to ASCII character based on intensity
 # Higher iteration count = darker character (point closer to set)
 sub dot {
@@ -301,9 +416,10 @@ Options:
     --re-max F         Maximum real part of complex plane (default: $RE_MAX)
     --im-min F         Minimum imaginary part of complex plane (default: $IM_MIN)
     --im-max F         Maximum imaginary part of complex plane (default: $IM_MAX)
-    --k-re F           Real part of Julia constant K (default: $K_re)
-    --k-im F           Imaginary part of Julia constant K (default: $K_im)
-    --preset NAME      Use a preset Julia constant (overrides --k-re and --k-im)
+    --fractal-type T   Type of fractal: julia, mandelbrot, burningship, tricorn (default: julia)
+    --k-re F           Real part of Julia constant K (default: $K_re, Julia only)
+    --k-im F           Imaginary part of Julia constant K (default: $K_im, Julia only)
+    --preset NAME      Use a preset Julia constant (overrides --k-re and --k-im, Julia only)
     --list-presets     List all available presets with descriptions
     --palette NAME     Color palette: default, simple, medium, detailed, extended (default: default)
     --output FILE      Save output to file instead of stdout
@@ -312,9 +428,11 @@ Options:
 
 Examples:
     $0 --iterations 500 --width 200 --height 50
-    $0 --k-re -0.70176 --k-im -0.3842 --palette simple
-    $0 --preset seahorse --iterations 1000
-    $0 --preset dragon --output dragon.txt --progress
+    $0 --fractal-type mandelbrot --iterations 1000
+    $0 --fractal-type burningship --width 200 --height 50
+    $0 --fractal-type tricorn --output tricorn.txt
+    $0 --fractal-type julia --preset seahorse --iterations 1000
+    $0 --fractal-type julia --k-re -0.70176 --k-im -0.3842 --palette simple
     $0 --list-presets
 
 HELP
